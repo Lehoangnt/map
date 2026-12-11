@@ -1,0 +1,61 @@
+import requests
+import json
+
+def fetch_all_vietnam_traffic_cameras():
+    print("⏳ Đang kết nối máy chủ dữ liệu toàn cầu để lấy 100% camera tại Việt Nam...")
+
+    overpass_url = "https://overpass-api.de/api/interpreter"
+    overpass_query = """
+    [out:json][timeout:120];
+    area["ISO3166-1"="VN"][admin_level=2]->.vietnam;
+    (
+      node["highway"="speed_camera"](area.vietnam);
+      node["man_made"="surveillance"]["surveillance:type"="camera"](area.vietnam);
+      node["highway"="traffic_signals"]["camera"="yes"](area.vietnam);
+    );
+    out body;
+    """
+
+    response = requests.post(overpass_url, data={'data': overpass_query})
+    if response.status_code != 200:
+        print(f"❌ Lỗi máy chủ Overpass: {response.status_code}")
+        return
+
+    data = response.json()
+    elements = data.get("elements", [])
+    print(f"✅ Đã trích xuất thành công {len(elements)} điểm camera từ OpenStreetMap!")
+
+    geojson_data = {
+        "type": "FeatureCollection",
+        "features": []
+    }
+
+    for el in elements:
+        tags = el.get("tags", {})
+        feature = {
+            "type": "Feature",
+            "id": f"OSM_{el['id']}",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [el["lon"], el["lat"]]
+            },
+            "properties": {
+                "name": tags.get("name", "Camera giám sát giao thông"),
+                "type": "speed_cam" if tags.get("highway") == "speed_camera" else "traffic_cam",
+                "speed_limit": int(tags.get("maxspeed", 60)) if tags.get("maxspeed", "").isdigit() else 60,
+                "azimuth": int(tags.get("direction", 0)) if tags.get("direction", "").isdigit() else 0,
+                "tolerance": 45,
+                "warning_dist": 400
+            }
+        }
+        geojson_data["features"].append(feature)
+
+    output_file = "vietnam_traffic_cameras.geojson"
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump(geojson_data, f, ensure_ascii=False, indent=2)
+
+    print(f"🎉 Hoàn tất! Đã lưu toàn bộ dữ liệu vào file: {output_file}")
+    print("👉 Khi nào cần, bạn bấm nút '📂 Nạp JSON' trên giao diện web để nạp file này vào.")
+
+if __name__ == "__main__":
+    fetch_all_vietnam_traffic_cameras()
