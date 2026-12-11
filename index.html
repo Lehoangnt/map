@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Bản Đồ Cảnh Báo Giao Thông & Camera Phạt Nguội Toàn Quốc</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body, html { margin: 0; padding: 0; height: 100%; width: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; background: #0b1120; color: #fff; }
+        #map { height: 100%; width: 100%; z-index: 1; }
+
+        /* HUD Điều khiển & Thông số tốc độ */
+        .hud-top {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            right: 12px;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-width: 440px;
+            pointer-events: none;
+        }
+
+        .hud-card {
+            background: rgba(15, 23, 42, 0.94);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 18px;
+            padding: 12px 18px;
+            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6);
+            pointer-events: auto;
+        }
+
+        .dashboard-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .speed-box {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+        }
+        .speed-num {
+            font-size: 58px;
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: -2px;
+            color: #22c55e;
+            font-variant-numeric: tabular-nums;
+            transition: color 0.2s;
+        }
+        .speed-num.overspeed {
+            color: #ef4444;
+            animation: pulse-red 0.5s infinite alternate;
+        }
+        .speed-unit { font-size: 14px; font-weight: 800; color: #94a3b8; }
+
+        .speed-sign {
+            width: 62px;
+            height: 62px;
+            border-radius: 50%;
+            background: #ffffff;
+            border: 6px solid #ef4444;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #000;
+            font-size: 26px;
+            font-weight: 900;
+            box-shadow: 0 6px 16px rgba(239, 68, 68, 0.4);
+        }
+
+        .meta-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            color: #94a3b8;
+            margin-top: 8px;
+            padding-top: 6px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .meta-row b { color: #f8fafc; }
+
+        /* Banner Cảnh Báo Phía Trước */
+        .alert-box {
+            display: none;
+            background: linear-gradient(135deg, #dc2626, #991b1b);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 16px;
+            padding: 12px 16px;
+            box-shadow: 0 12px 28px rgba(220, 38, 38, 0.5);
+            animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            pointer-events: auto;
+        }
+        .alert-title {
+            font-size: 14.5px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .alert-desc {
+            font-size: 13.5px;
+            margin-top: 3px;
+            font-weight: 600;
+            color: #fef2f2;
+        }
+
+        /* Thanh nút bấm đáy màn hình */
+        .bottom-bar {
+            position: absolute;
+            bottom: 18px;
+            left: 12px;
+            right: 12px;
+            z-index: 1000;
+            display: flex;
+            gap: 8px;
+            max-width: 440px;
+            margin: 0 auto;
+        }
+        .btn {
+            flex: 1;
+            padding: 12px 10px;
+            border-radius: 12px;
+            border: none;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+            transition: transform 0.1s, opacity 0.2s;
+        }
+        .btn:active { transform: scale(0.97); }
+        .btn-gps { background: #2563eb; color: #fff; }
+        .btn-demo { background: #f59e0b; color: #fff; }
+        .btn-import { background: #059669; color: #fff; }
+        .btn-report { background: #6366f1; color: #fff; }
+
+        @keyframes pulse-red { from { transform: scale(1); } to { transform: scale(1.05); } }
+        @keyframes slideDown { from { transform: translateY(-14px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div class="hud-top">
+    <div class="hud-card">
+        <div class="dashboard-row">
+            <div class="speed-box">
+                <span id="speedVal" class="speed-num">0</span>
+                <span class="speed-unit">KM/H</span>
+            </div>
+            <div id="speedLimitBadge" class="speed-sign">60</div>
+        </div>
+
+        <div class="meta-row">
+            <span>Hướng đi: <b id="headingVal">0° (Bắc)</b></span>
+            <span>Trạng thái: <b id="gpsState" style="color: #38bdf8;">Chờ kích hoạt</b></span>
+        </div>
+        <div class="meta-row" style="margin-top: 4px; padding-top: 4px; border: none;">
+            <span>Camera toàn quốc: <b id="camCount" style="color:#22c55e;">Đang tải...</b></span>
+            <span>Chế độ: <b id="nearestCity">Giám Sát Vietmap Logic</b></span>
+        </div>
+    </div>
+
+    <div id="alertBox" class="alert-box">
+        <div class="alert-title">
+            <span>⚠️ CẢNH BÁO PHÍA TRƯỚC</span>
+        </div>
+        <div id="alertDesc" class="alert-desc">Có camera giám sát tốc độ!</div>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="bottom-bar">
+    <button class="btn btn-gps" onclick="startRealGPS()">🚗 Bật GPS</button>
+    <button class="btn btn-demo" onclick="toggleSimulation()">🕹️ Demo</button>
+    <button class="btn btn-import" onclick="document.getElementById('fileInput').click()">📂 Nạp JSON</button>
+    <button class="btn btn-report" onclick="quickReportCamera()">➕ Ghim</button>
+</div>
+<input type="file" id="fileInput" accept=".json,.geojson" style="display:none;" onchange="handleFileImport(event)" />
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    // 1. Khởi tạo Bản đồ Leaflet (mặc định trung tâm Việt Nam)
+    const map = L.map('map', { zoomControl: false }).setView([16.0544, 108.2022], 6);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    // 2. BỘ DỮ LIỆU CAMERA PHẠT NGUỘI & BIỂN BÁO TRỌNG ĐIỂM TOÀN QUỐC
+    let cameraDatabase = [
+        // ==================== TP. HỒ CHÍ MINH ====================
+        { id: "SG_01", lat: 10.7785, lng: 106.6982, name: "Camera Pasteur - Nguyễn Thị Minh Khai (Quận 1)", type: "speed_cam", limit: 50, azimuth: 340, tolerance: 45, dist: 350 },
+        { id: "SG_02", lat: 10.7842, lng: 106.6975, name: "Camera Hai Bà Trưng - Điện Biên Phủ (Quận 3)", type: "red_light_cam", limit: 50, azimuth: 45, tolerance: 45, dist: 350 },
+        { id: "SG_03", lat: 10.7715, lng: 106.7052, name: "Camera Tôn Đức Thắng - Hàm Nghi", type: "lane_cam", limit: 50, azimuth: 120, tolerance: 45, dist: 300 },
+        { id: "SG_04", lat: 10.7758, lng: 106.7215, name: "Camera bắn tốc độ Cửa Hầm Thủ Thiêm (TP Thủ Đức)", type: "speed_cam", limit: 60, azimuth: 90, tolerance: 40, dist: 400 },
+        { id: "SG_05", lat: 10.7485, lng: 106.7020, name: "Camera Nguyễn Văn Linh - Nguyễn Hữu Thọ (Quận 7)", type: "speed_cam", limit: 60, azimuth: 95, tolerance: 45, dist: 400 },
+        { id: "SG_06", lat: 10.8015, lng: 106.6652, name: "Camera Hoàng Văn Thụ - Cộng Hòa (Tân Bình)", type: "lane_cam", limit: 50, azimuth: 300, tolerance: 45, dist: 300 },
+        { id: "SG_07", lat: 10.8256, lng: 106.6872, name: "Camera Phạm Văn Đồng - Phan Văn Trị (Gò Vấp)", type: "speed_cam", limit: 70, azimuth: 65, tolerance: 40, dist: 450 },
+        { id: "SG_08", lat: 10.8492, lng: 106.7725, name: "Camera Ngã 4 Thủ Đức - Xa Lộ Hà Nội", type: "red_light_cam", limit: 60, azimuth: 50, tolerance: 45, dist: 400 },
+        { id: "SG_09", lat: 10.7552, lng: 106.6578, name: "Camera Hồng Bàng - Thuận Kiều (Quận 5)", type: "red_light_cam", limit: 50, azimuth: 260, tolerance: 45, dist: 300 },
+        { id: "SG_10", lat: 10.7258, lng: 106.6125, name: "Camera Quốc Lộ 1A - Vòng xoay An Lạc (Bình Tân)", type: "speed_cam", limit: 60, azimuth: 210, tolerance: 45, dist: 400 },
+
+        // ==================== THỦ ĐÔ HÀ NỘI ====================
+        { id: "HN_01", lat: 21.0165, lng: 105.7838, name: "Camera Vành Đai 3 Trên Cao (đoạn Keangnam)", type: "speed_cam", limit: 80, azimuth: 210, tolerance: 35, dist: 450 },
+        { id: "HN_02", lat: 21.0312, lng: 105.7852, name: "Camera Vành Đai 3 Trên Cao (đoạn Mai Dịch)", type: "speed_cam", limit: 80, azimuth: 30, tolerance: 35, dist: 450 },
+        { id: "HN_03", lat: 21.0025, lng: 105.8015, name: "Camera Vành Đai 3 - Khuất Duy Tiến - Nguyễn Trãi", type: "lane_cam", limit: 60, azimuth: 150, tolerance: 45, dist: 350 },
+        { id: "HN_04", lat: 21.0285, lng: 105.8542, name: "Camera Đinh Tiên Hoàng - Tràng Tiền (Bờ Hồ)", type: "red_light_cam", limit: 40, azimuth: 45, tolerance: 50, dist: 250 },
+        { id: "HN_05", lat: 21.0112, lng: 105.8011, name: "Camera AI Lê Văn Lương - Hoàng Đạo Thúy", type: "red_light_cam", limit: 50, azimuth: 60, tolerance: 45, dist: 300 },
+        { id: "HN_06", lat: 21.0255, lng: 105.7905, name: "Camera AI Phạm Văn Bạch - Viện Huyết Học", type: "red_light_cam", limit: 50, azimuth: 90, tolerance: 45, dist: 300 },
+        { id: "HN_07", lat: 21.0385, lng: 105.8452, name: "Camera Phan Đình Phùng - Hàng Cót", type: "red_light_cam", limit: 40, azimuth: 110, tolerance: 45, dist: 250 },
+        { id: "HN_08", lat: 21.0452, lng: 105.7485, name: "Camera Quốc Lộ 32 - Cầu Diễn (Bắc Từ Liêm)", type: "speed_cam", limit: 60, azimuth: 290, tolerance: 45, dist: 350 },
+        { id: "HN_09", lat: 20.9785, lng: 105.8415, name: "Camera Giải Phóng - Bến xe Giáp Bát", type: "lane_cam", limit: 50, azimuth: 180, tolerance: 45, dist: 350 },
+        { id: "HN_10", lat: 21.0712, lng: 105.8125, name: "Camera Cầu Nhật Tân (hướng đi Nội Bài)", type: "speed_cam", limit: 80, azimuth: 355, tolerance: 35, dist: 500 },
+
+        // ==================== CÁC TUYẾN CAO TỐC HUYẾT MẠCH ====================
+        { id: "CT_PV_01", lat: 20.9354, lng: 105.8562, name: "Camera Trạm Thu Phí Pháp Vân", type: "speed_cam", limit: 100, azimuth: 180, tolerance: 35, dist: 500 },
+        { id: "CT_PV_02", lat: 20.7254, lng: 105.9251, name: "Camera bắn tốc độ Cao tốc Cầu Giẽ (Km 215)", type: "speed_cam", limit: 100, azimuth: 180, tolerance: 30, dist: 500 },
+        { id: "CT_PV_03", lat: 20.4512, lng: 105.9875, name: "Camera Cao tốc Liêm Tuyền - Hà Nam", type: "speed_cam", limit: 120, azimuth: 175, tolerance: 30, dist: 600 },
+        { id: "CT_NB_01", lat: 20.2541, lng: 105.9912, name: "Camera Cao tốc Mai Sơn - QL45 (Ninh Bình)", type: "speed_cam", limit: 90, azimuth: 190, tolerance: 30, dist: 500 },
+        { id: "CT_HP_01", lat: 20.9412, lng: 106.0125, name: "Camera giám sát tốc độ Cao Tốc Hà Nội - HP (Km 12)", type: "speed_cam", limit: 120, azimuth: 115, tolerance: 30, dist: 600 },
+        { id: "CT_HP_02", lat: 20.8952, lng: 106.3125, name: "Camera Cao Tốc Hà Nội - HP (Trạm Hải Dương)", type: "speed_cam", limit: 120, azimuth: 110, tolerance: 30, dist: 600 },
+        { id: "CT_HP_03", lat: 20.8214, lng: 106.6542, name: "Camera Nút giao Đình Vũ (Hải Phòng)", type: "speed_cam", limit: 80, azimuth: 90, tolerance: 35, dist: 450 },
+        { id: "CT_LC_01", lat: 21.2452, lng: 105.7125, name: "Camera Cao tốc Nội Bài - Lào Cai (Km 24 Vĩnh Phúc)", type: "speed_cam", limit: 100, azimuth: 310, tolerance: 30, dist: 550 },
+        { id: "CT_LC_02", lat: 21.4125, lng: 105.3251, name: "Camera Cao tốc Nội Bài - Lào Cai (Km 68 Phú Thọ)", type: "speed_cam", limit: 100, azimuth: 305, tolerance: 30, dist: 550 },
+        { id: "CT_LT_01", lat: 10.7912, lng: 106.7785, name: "Camera Đầu Cao Tốc Long Thành (Đỗ Xuân Hợp)", type: "speed_cam", limit: 100, azimuth: 95, tolerance: 30, dist: 500 },
+        { id: "CT_LT_02", lat: 10.7452, lng: 106.9542, name: "Camera Cầu Long Thành (giám sát làn)", type: "lane_cam", limit: 100, azimuth: 90, tolerance: 30, dist: 500 },
+        { id: "CT_PT_01", lat: 10.8521, lng: 107.4125, name: "Camera Cao tốc Phan Thiết - Dầu Giây (Km 35)", type: "speed_cam", limit: 120, azimuth: 65, tolerance: 30, dist: 600 },
+        { id: "CT_TL_01", lat: 10.6652, lng: 106.5214, name: "Camera Cao tốc Trung Lương (Bến Lức - Long An)", type: "speed_cam", limit: 100, azimuth: 220, tolerance: 30, dist: 500 },
+        { id: "CT_MT_01", lat: 10.4125, lng: 106.0852, name: "Camera Cao tốc Trung Lương - Mỹ Thuận (Tiền Giang)", type: "speed_cam", limit: 90, azimuth: 240, tolerance: 30, dist: 500 },
+
+        // ==================== ĐÀ NẴNG - HUẾ - BÌNH DƯƠNG - CẦN THƠ ====================
+        { id: "DN_01", lat: 16.0612, lng: 108.2235, name: "Camera Cầu Rồng - Bạch Đằng (Đà Nẵng)", type: "red_light_cam", limit: 50, azimuth: 90, tolerance: 45, dist: 300 },
+        { id: "DN_02", lat: 16.0754, lng: 108.2152, name: "Camera Lê Duẩn - Nguyễn Thị Minh Khai (Đà Nẵng)", type: "red_light_cam", limit: 50, azimuth: 80, tolerance: 45, dist: 300 },
+        { id: "BD_01", lat: 10.9812, lng: 106.6542, name: "Camera Đại Lộ Bình Dương - QL13 (TP Thủ Dầu Một)", type: "speed_cam", limit: 60, azimuth: 350, tolerance: 45, dist: 400 },
+        { id: "CTH_01", lat: 10.0352, lng: 105.7825, name: "Camera Đại Lộ Hòa Bình - 30 Tháng 4 (Cần Thơ)", type: "red_light_cam", limit: 50, azimuth: 210, tolerance: 45, dist: 300 }
+    ];
+
+    // Nạp thêm camera người dùng đã lưu từ LocalStorage
+    const localSaved = localStorage.getItem('user_traffic_alerts_vn');
+    if (localSaved) {
+        try {
+            const parsed = JSON.parse(localSaved);
+            cameraDatabase = cameraDatabase.concat(parsed);
+        } catch(e) {}
+    }
+
+    let alertMarkers = [];
+    function renderMarkers() {
+        alertMarkers.forEach(m => map.removeLayer(m));
+        alertMarkers = [];
+
+        cameraDatabase.forEach(item => {
+            const color = item.type === 'speed_cam' ? '#ef4444' : (item.type === 'red_light_cam' ? '#f43f5e' : '#f59e0b');
+            const marker = L.circleMarker([item.lat, item.lng], {
+                radius: 6.5,
+                fillColor: color,
+                color: '#fff',
+                weight: 1.5,
+                fillOpacity: 0.95
+            }).addTo(map);
+
+            marker.bindPopup(`<b>${item.name}</b><br>Tốc độ giới hạn: ${item.limit > 0 ? item.limit + ' km/h' : 'Theo hiệu lệnh'}<br>Góc quét: ${item.azimuth}° (Sai số ±${item.tolerance}°)`);
+            alertMarkers.push(marker);
+        });
+
+        document.getElementById('camCount').innerText = `${cameraDatabase.length} điểm`;
+    }
+    renderMarkers();
+
+    // Marker phương tiện hiện tại
+    const vehicleMarker = L.circleMarker([10.7785, 106.6982], {
+        radius: 11,
+        fillColor: '#2563eb',
+        color: '#ffffff',
+        weight: 3.5,
+        fillOpacity: 1
+    }).addTo(map);
+
+    // 3. Hàm tính khoảng cách Haversine & góc hướng (Bearing)
+    function calcDistanceMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371e3;
+        const φ1 = lat1 * Math.PI / 180;
+        const φ2 = lat2 * Math.PI / 180;
+        const Δφ = (lat2 - lat1) * Math.PI / 180;
+        const Δλ = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ/2) * Math.sin(Δλ/2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    function calcBearing(lat1, lon1, lat2, lon2) {
+        const y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
+        const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) - Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos((lon2 - lon1) * Math.PI / 180);
+        return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+
+    // 4. Phát âm thanh: Còi Bíp (Web Audio) & Giọng nói Tiếng Việt (Web Speech)
+    let audioCtx = null;
+    function playBeep() {
+        try {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.18);
+        } catch (e) {}
+    }
+
+    let lastSpeech = "";
+    let lastSpeechTime = 0;
+    function speakVietnamese(text) {
+        const now = Date.now();
+        if (text === lastSpeech && (now - lastSpeechTime) < 8000) return;
+        lastSpeech = text;
+        lastSpeechTime = now;
+
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            const utter = new SpeechSynthesisUtterance(text);
+            utter.lang = 'vi-VN';
+            utter.rate = 1.05;
+            window.speechSynthesis.speak(utter);
+        }
+    }
+
+    // 5. Thuật toán Lọc & Phát Cảnh Báo Phía Trước Theo Hướng Di Chuyển
+    let currentLat = 10.7785, currentLng = 106.6982, currentHeading = 0;
+
+    function processLocationUpdate(lat, lng, speedKmh, headingDeg) {
+        currentLat = lat;
+        currentLng = lng;
+        currentHeading = headingDeg;
+
+        document.getElementById('speedVal').innerText = Math.round(speedKmh);
+        document.getElementById('headingVal').innerText = `${Math.round(headingDeg)}°`;
+
+        vehicleMarker.setLatLng([lat, lng]);
+        map.panTo([lat, lng]);
+
+        let nearestAlert = null;
+        let minDistance = 999999;
+        let activeSpeedLimit = 60;
+
+        for (const item of cameraDatabase) {
+            const d = calcDistanceMeters(lat, lng, item.lat, item.lng);
+
+            // Kiểm tra góc quét di chuyển (chỉ cảnh báo camera cùng chiều xe chạy)
+            let angleDiff = Math.abs(headingDeg - item.azimuth);
+            if (angleDiff > 180) angleDiff = 360 - angleDiff;
+
+            // Giãn nở khoảng cách cảnh báo theo vận tốc xe chạy (xe càng nhanh cảnh báo càng xa)
+            const dynamicWarningDist = Math.max(item.dist, speedKmh * 5);
+
+            if (d <= dynamicWarningDist && angleDiff <= item.tolerance) {
+                if (d < minDistance) {
+                    minDistance = d;
+                    nearestAlert = item;
+                }
+            }
+        }
+
+        const alertBox = document.getElementById('alertBox');
+        const speedValElem = document.getElementById('speedVal');
+        const limitBadge = document.getElementById('speedLimitBadge');
+
+        if (nearestAlert) {
+            if (nearestAlert.limit > 0) activeSpeedLimit = nearestAlert.limit;
+            limitBadge.innerText = activeSpeedLimit;
+
+            const roundDist = Math.round(minDistance);
+            alertBox.style.display = 'block';
+            document.getElementById('alertDesc').innerText = `Cách ${roundDist}m: ${nearestAlert.name} (Tối đa ${activeSpeedLimit} km/h)`;
+
+            speakVietnamese(`Chú ý. Phía trước ${roundDist} mét có ${nearestAlert.name}`);
+
+            if (speedKmh > activeSpeedLimit) {
+                speedValElem.classList.add('overspeed');
+                playBeep();
+            } else {
+                speedValElem.classList.remove('overspeed');
+            }
+        } else {
+            alertBox.style.display = 'none';
+            speedValElem.classList.remove('overspeed');
+        }
+    }
+
+    // 6. Định vị GPS Thật
+    let prevGpsPoint = null;
+    let gpsWatchId = null;
+
+    function startRealGPS() {
+        if (!navigator.geolocation) {
+            alert("Thiết bị không hỗ trợ Geolocation.");
+            return;
+        }
+
+        stopSimulation();
+        document.getElementById('gpsState').innerText = "Đang kết nối GPS...";
+
+        gpsWatchId = navigator.geolocation.watchPosition(
+            (pos) => {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                let speed = pos.coords.speed ? (pos.coords.speed * 3.6) : 0;
+                let heading = pos.coords.heading;
+
+                if ((heading === null || isNaN(heading)) && prevGpsPoint) {
+                    heading = calcBearing(prevGpsPoint.lat, prevGpsPoint.lng, lat, lng);
+                } else if (heading === null || isNaN(heading)) {
+                    heading = currentHeading || 0;
+                }
+
+                prevGpsPoint = { lat, lng };
+                document.getElementById('gpsState').innerText = "GPS Đang Bật";
+                map.setZoom(16);
+                processLocationUpdate(lat, lng, speed, heading);
+
+                // Tự động tải bù thêm camera quanh vị trí thực tế
+                fetchNearbyOsmCameras(lat, lng);
+            },
+            (err) => {
+                document.getElementById('gpsState').innerText = "Lỗi GPS";
+                alert("Vui lòng cấp quyền vị trí (Location Permission) trên trình duyệt để sử dụng.");
+            },
+            { enableHighAccuracy: true, maximumAge: 1000, timeout: 6000 }
+        );
+    }
+
+    // 7. Chế độ Giả Lập Lái Xe Demo
+    let simTimer = null;
+    let simIndex = 0;
+    const demoTrack = [
+        { lat: 10.7760, lng: 106.6965, speed: 45, heading: 340 },
+        { lat: 10.7770, lng: 106.6972, speed: 52, heading: 340 },
+        { lat: 10.7780, lng: 106.6980, speed: 64, heading: 340 }, // Vượt 50 km/h -> Kêu Bíp
+        { lat: 10.7790, lng: 106.6987, speed: 48, heading: 340 },
+        { lat: 10.7810, lng: 106.6995, speed: 55, heading: 340 }
+    ];
+
+    function toggleSimulation() {
+        if (simTimer) {
+            stopSimulation();
+        } else {
+            if (gpsWatchId) navigator.geolocation.clearWatch(gpsWatchId);
+            document.getElementById('gpsState').innerText = "Mô Phỏng Demo";
+            map.setView([10.7785, 106.6982], 16);
+            simIndex = 0;
+            simTimer = setInterval(() => {
+                if (simIndex >= demoTrack.length) simIndex = 0;
+                const p = demoTrack[simIndex];
+                processLocationUpdate(p.lat, p.lng, p.speed, p.heading);
+                simIndex++;
+            }, 2500);
+        }
+    }
+
+    function stopSimulation() {
+        if (simTimer) {
+            clearInterval(simTimer);
+            simTimer = null;
+            document.getElementById('gpsState').innerText = "Đã dừng";
+        }
+    }
+
+    // 8. Nạp file dữ liệu GeoJSON / JSON ngoài vào bản đồ
+    function handleFileImport(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(evt) {
+            try {
+                const parsed = JSON.parse(evt.target.result);
+                let imported = 0;
+
+                if (parsed.type === 'FeatureCollection' && Array.isArray(parsed.features)) {
+                    parsed.features.forEach(f => {
+                        if (f.geometry && f.geometry.type === 'Point') {
+                            cameraDatabase.push({
+                                id: f.id || "IMPORT_" + Math.random().toString(36).substr(2, 9),
+                                lat: f.geometry.coordinates[1],
+                                lng: f.geometry.coordinates[0],
+                                name: (f.properties && f.properties.name) || "Camera phạt nguội",
+                                type: (f.properties && f.properties.type) || "speed_cam",
+                                limit: (f.properties && parseInt(f.properties.speed_limit)) || 60,
+                                azimuth: (f.properties && parseInt(f.properties.azimuth)) || 0,
+                                tolerance: 45,
+                                dist: 400
+                            });
+                            imported++;
+                        }
+                    });
+                } else if (Array.isArray(parsed)) {
+                    parsed.forEach(c => {
+                        if (c.lat && c.lng) {
+                            cameraDatabase.push(c);
+                            imported++;
+                        }
+                    });
+                }
+
+                renderMarkers();
+                alert(`Đã nạp thành công ${imported} điểm camera vào cơ sở dữ liệu!`);
+            } catch (err) {
+                alert("Lỗi đọc file JSON: " + err.message);
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    // 9. Nút Ghim Camera Mới Trực Tiếp Khi Lái Xe
+    function quickReportCamera() {
+        const typeChoice = prompt("Chọn loại cảnh báo:\n1. Camera phạt nguội tốc độ\n2. Camera vượt đèn đỏ\n3. Camera bắt lấn làn\n4. Biển giới hạn tốc độ", "1");
+        if (!typeChoice) return;
+
+        let type = "speed_cam";
+        let limit = 60;
+        let name = "Camera phạt nguội tốc độ";
+
+        if (typeChoice === "2") {
+            type = "red_light_cam";
+            name = "Camera phạt nguội vượt đèn đỏ";
+            limit = 0;
+        } else if (typeChoice === "3") {
+            type = "lane_cam";
+            name = "Camera phạt nguội lấn làn đường";
+            limit = 50;
+        } else if (typeChoice === "4") {
+            type = "speed_limit";
+            const lim = prompt("Nhập tốc độ giới hạn (km/h):", "60");
+            limit = parseInt(lim) || 60;
+            name = `Biển giới hạn tốc độ ${limit} km/h`;
+        }
+
+        const newPoint = {
+            id: "USER_" + Date.now(),
+            lat: currentLat,
+            lng: currentLng,
+            name: name,
+            type: type,
+            limit: limit,
+            azimuth: Math.round(currentHeading),
+            tolerance: 45,
+            dist: 350
+        };
+
+        cameraDatabase.push(newPoint);
+        renderMarkers();
+
+        let saved = [];
+        try {
+            saved = JSON.parse(localStorage.getItem('user_traffic_alerts_vn') || "[]");
+        } catch(e) {}
+        saved.push(newPoint);
+        localStorage.setItem('user_traffic_alerts_vn', JSON.stringify(saved));
+
+        speakVietnamese("Đã ghi nhận vị trí camera mới.");
+        alert("Đã ghim thành công điểm cảnh báo vào máy của bạn!");
+    }
+
+    // 10. Tự động tải thêm camera địa phương từ OpenStreetMap
+    let lastFetchedBbox = null;
+    async function fetchNearbyOsmCameras(lat, lng) {
+        if (lastFetchedBbox && calcDistanceMeters(lat, lng, lastFetchedBbox.lat, lastFetchedBbox.lng) < 5000) return;
+        lastFetchedBbox = { lat, lng };
+
+        const delta = 0.06; // Bán kính ~6.5km
+        const bbox = `${lat - delta},${lng - delta},${lat + delta},${lng + delta}`;
+        const query = `[out:json][timeout:15];(node["highway"="speed_camera"](${bbox});node["man_made"="surveillance"](${bbox}););out body;`;
+
+        try {
+            const res = await fetch("https://overpass-api.de/api/interpreter", {
+                method: "POST",
+                body: "data=" + encodeURIComponent(query)
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.elements) {
+                let added = 0;
+                data.elements.forEach(el => {
+                    if (!cameraDatabase.some(c => c.id === 'OSM_' + el.id)) {
+                        cameraDatabase.push({
+                            id: 'OSM_' + el.id,
+                            lat: el.lat,
+                            lng: el.lon,
+                            name: el.tags.name || "Camera giám sát giao thông",
+                            type: el.tags.highway === 'speed_camera' ? 'speed_cam' : 'lane_cam',
+                            limit: parseInt(el.tags.maxspeed) || 60,
+                            azimuth: parseInt(el.tags.direction) || currentHeading || 0,
+                            tolerance: 45,
+                            dist: 350
+                        });
+                        added++;
+                    }
+                });
+                if (added > 0) renderMarkers();
+            }
+        } catch (e) {}
+    }
+</script>
+</body>
+</html>
